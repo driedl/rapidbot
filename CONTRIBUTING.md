@@ -44,9 +44,14 @@ By participating, you agree to follow the project's
 ## Making a change
 
 ```sh
-cargo test --workspace
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-features --locked
 cargo build --release --workspace --examples
 ```
+
+Run those locally before marking a PR ready. Hosted CI is kept lean on
+free-tier runners; do not add extra workflows. See [AGENTS.md](AGENTS.md).
 
 - Add tests with the change. For ported behaviour the best test compares
   against the real thing: see "Checking against the JVM" in

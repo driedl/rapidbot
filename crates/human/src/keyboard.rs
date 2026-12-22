@@ -140,4 +140,23 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn changing_mind_before_the_finger_moves_cancels() {
+        for seed in 0..100 {
+            let mut kb = Keyboard::new(seed);
+            let mut intent = [false; KEYS];
+            intent[0] = true;
+            kb.set_intent(intent);
+            // Start the pending press, then cancel before any frames pass.
+            kb.frame(0.0, 0.0);
+            kb.set_intent([false; KEYS]);
+            for _ in 0..120 {
+                assert!(
+                    !kb.frame(DT, 0.0)[0],
+                    "seed {seed}: key pressed after cancel"
+                );
+            }
+        }
+    }
 }

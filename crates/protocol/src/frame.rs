@@ -281,4 +281,38 @@ mod tests {
         d.feed(&[0x80, 0x80, 0x80, 0x01]);
         assert!(matches!(d.next_packet(), Err(FrameError::LengthTooWide)));
     }
+
+    #[test]
+    fn incomplete_frame_waits() {
+        let mut d = FrameDecoder::default();
+        assert_eq!(d.next_packet().unwrap(), None);
+
+        d.feed(&[0x03, 0x00]);
+        assert_eq!(d.next_packet().unwrap(), None);
+
+        d.feed(&[0x01, 0x02]);
+        assert_eq!(
+            d.next_packet().unwrap().as_deref(),
+            Some(&[0x00, 0x01, 0x02][..])
+        );
+        assert_eq!(d.next_packet().unwrap(), None);
+    }
+
+    #[test]
+    fn negative_compression_threshold_disables() {
+        let (mut e, mut d) = (FrameEncoder::default(), FrameDecoder::default());
+        e.set_compression(64);
+        d.set_compression(64);
+        e.set_compression(-1);
+        d.set_compression(-1);
+        // Uncompressed framing again: length + payload, no data-length prefix.
+        assert_eq!(roundtrip(&mut e, &mut d, &[9, 8, 7]), [3, 9, 8, 7]);
+    }
+
+    #[test]
+    fn empty_packet_body_roundtrips() {
+        let (mut e, mut d) = (FrameEncoder::default(), FrameDecoder::default());
+        // A single zero packet id is the smallest legal packet.
+        assert_eq!(roundtrip(&mut e, &mut d, &[0x00]), [1, 0]);
+    }
 }

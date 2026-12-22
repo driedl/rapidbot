@@ -412,4 +412,33 @@ mod tests {
             Ok(OptionalCompound(None))
         );
     }
+
+    #[test]
+    fn compound_insert_overwrites_same_key() {
+        let mut c = Compound::default();
+        c.insert("a", Tag::Int(1));
+        c.insert("b", Tag::Int(2));
+        c.insert("a", Tag::Int(3));
+        assert_eq!(c.0.len(), 2);
+        assert_eq!(c.get("a"), Some(&Tag::Int(3)));
+        assert_eq!(c.get("missing"), None);
+    }
+
+    #[test]
+    fn empty_compound_and_arrays_roundtrip() {
+        let tag = Tag::Compound(Compound::default());
+        let bytes = rapidbot_buf::to_bytes(&tag);
+        assert_eq!(bytes, [id::COMPOUND, id::END]);
+        assert_eq!(Tag::decode(&mut bytes.as_slice()).unwrap(), tag);
+
+        for tag in [
+            Tag::ByteArray(vec![]),
+            Tag::IntArray(vec![]),
+            Tag::LongArray(vec![]),
+            Tag::List(vec![]),
+        ] {
+            let bytes = rapidbot_buf::to_bytes(&tag);
+            assert_eq!(Tag::decode(&mut bytes.as_slice()).unwrap(), tag);
+        }
+    }
 }
