@@ -54,10 +54,52 @@ fn var_int_too_long_is_rejected() {
 }
 
 #[test]
+fn var_long_too_long_is_rejected() {
+    let mut buf: &[u8] = &[0xff; 11];
+    assert_eq!(VarLong::decode(&mut buf), Err(DecodeError::VarLongTooBig));
+}
+
+#[test]
+fn truncated_var_int_is_eof() {
+    let mut buf: &[u8] = &[0x80];
+    assert_eq!(VarInt::decode(&mut buf), Err(DecodeError::UnexpectedEof));
+}
+
+#[test]
+fn empty_buffer_is_eof() {
+    let mut buf: &[u8] = &[];
+    assert_eq!(u8::decode(&mut buf), Err(DecodeError::UnexpectedEof));
+    assert_eq!(VarInt::decode(&mut buf), Err(DecodeError::UnexpectedEof));
+}
+
+#[test]
+fn negative_length_is_rejected() {
+    // A VarInt of -1 as a list/string length.
+    let mut buf: &[u8] = &[0xff, 0xff, 0xff, 0xff, 0x0f];
+    assert_eq!(
+        Vec::<u8>::decode(&mut buf),
+        Err(DecodeError::NegativeLength(-1))
+    );
+}
+
+#[test]
+fn invalid_utf8_string_is_rejected() {
+    let mut buf: &[u8] = &[0x01, 0xff];
+    assert_eq!(String::decode(&mut buf), Err(DecodeError::InvalidUtf8));
+}
+
+#[test]
 fn strings() {
     assert_eq!(roundtrip("hello".to_string()), b"\x05hello");
+    assert_eq!(roundtrip(String::new()), [0x00]);
     // Length prefix counts UTF-8 bytes.
     assert_eq!(roundtrip("é".to_string()), [0x02, 0xc3, 0xa9]);
+
+    let at_limit = "a".repeat(16);
+    assert_eq!(
+        BoundedString::<16>::decode(&mut to_bytes(&at_limit).as_slice()).unwrap(),
+        BoundedString(at_limit)
+    );
 
     let long = "a".repeat(17);
     let buf = to_bytes(&long);
@@ -66,6 +108,36 @@ fn strings() {
         BoundedString::<16>::decode(&mut slice),
         Err(DecodeError::StringTooLong { .. })
     ));
+}
+
+#[test]
+fn identifier_normalizes_bare_paths() {
+    assert_eq!(Identifier::new("brand").normalized(), "minecraft:brand");
+    assert_eq!(
+        Identifier::new("minecraft:brand").normalized(),
+        "minecraft:brand"
+    );
+    assert_eq!(Identifier::new("custom:thing").normalized(), "custom:thing");
+}
+
+#[test]
+fn option_and_remaining_bytes_edges() {
+    assert_eq!(roundtrip(Option::<u8>::None), [0]);
+    assert_eq!(roundtrip(Some(7u8)), [1, 7]);
+
+    let rem = RemainingBytes(vec![9, 8, 7]);
+    let bytes = to_bytes(&rem);
+    assert_eq!(bytes, [9, 8, 7]);
+    let mut slice = bytes.as_slice();
+    assert_eq!(RemainingBytes::decode(&mut slice).unwrap(), rem);
+    assert!(slice.is_empty());
+}
+
+#[test]
+fn bool_false_and_byte_array() {
+    assert_eq!(roundtrip(false), [0]);
+    assert_eq!(roundtrip(ByteArray(vec![1, 2, 3])), [3, 1, 2, 3]);
+    assert_eq!(roundtrip(ByteArray(vec![])), [0]);
 }
 
 #[test]

@@ -132,6 +132,19 @@ cargo run -p rapidbot-auth -- status --json                     # cached token s
 cargo run --release -p rapidbot-client --example join -- play.example.net --microsoft main
 ```
 
+### Local checks before a PR (lean CI)
+
+Hosted CI stays minimal on free-tier runners. Run the heavy checks locally
+before marking a PR ready; do not add extra workflows there:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-features --locked
+```
+
+See [AGENTS.md](AGENTS.md) and [docs/testing.md](docs/testing.md).
+
 Run bots with `--release`: tick timing is part of what servers see, and
 debug builds are too slow to keep it regular.
 

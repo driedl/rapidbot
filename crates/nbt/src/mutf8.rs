@@ -73,4 +73,23 @@ mod tests {
             assert_eq!(decode_mutf8(&encode_mutf8(s)).unwrap(), s);
         }
     }
+
+    #[test]
+    fn rejects_truncated_and_ill_formed_bytes() {
+        assert!(decode_mutf8(&[0xc3]).is_err()); // truncated 2-byte
+        assert!(decode_mutf8(&[0xe2, 0x82]).is_err()); // truncated 3-byte
+        assert!(decode_mutf8(&[0xc3, 0x00]).is_err()); // bad continuation
+        assert!(decode_mutf8(&[0xe2, 0x00, 0x82]).is_err());
+        assert!(decode_mutf8(&[0xf0]).is_err()); // 4-byte UTF-8 is not mutf8
+        assert!(decode_mutf8(&[0xff]).is_err());
+    }
+
+    #[test]
+    fn unpaired_surrogate_decodes_lossy() {
+        // Lone high surrogate U+D83D as three mutf8 bytes.
+        let lone = [0xed, 0xa0, 0xbd];
+        let s = decode_mutf8(&lone).unwrap();
+        assert_eq!(s.chars().count(), 1);
+        assert_eq!(s.chars().next().unwrap(), '\u{FFFD}');
+    }
 }
