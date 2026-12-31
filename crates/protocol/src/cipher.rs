@@ -58,4 +58,18 @@ mod tests {
         dec.decrypt(&mut split);
         assert_eq!(split, msg);
     }
+
+    #[test]
+    fn empty_and_single_byte_roundtrip() {
+        let key = [1u8; 16];
+        for msg in [Vec::<u8>::new(), vec![0], vec![255]] {
+            let mut data = msg.clone();
+            Encryptor::new(&key).encrypt(&mut data);
+            if !msg.is_empty() {
+                assert_ne!(data, msg);
+            }
+            Decryptor::new(&key).decrypt(&mut data);
+            assert_eq!(data, msg);
+        }
+    }
 }

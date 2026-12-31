@@ -159,4 +159,109 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn zero_dt_does_not_advance_pending_latencies() {
+        for seed in 0..40 {
+            let mut kb = Keyboard::new(seed);
+            let mut intent = [false; KEYS];
+            intent[2] = true;
+            kb.set_intent(intent);
+            // Prime the pending latency, then spin on zero-sized frames.
+            kb.frame(0.0, 0.0);
+            for _ in 0..1_000 {
+                assert!(
+                    !kb.frame(0.0, 0.0)[2],
+                    "seed {seed}: zero dt must not land the press"
+                );
+            }
+            // A normal dt eventually lands it.
+            let mut landed = false;
+            for _ in 0..120 {
+                if kb.frame(DT, 0.0)[2] {
+                    landed = true;
+                    break;
+                }
+            }
+            assert!(landed, "seed {seed}: press never landed");
+        }
+    }
+
+    #[test]
+    fn tiny_and_huge_timesteps_still_reach_intent() {
+        for seed in 0..30 {
+            // Tiny steps: many sub-frame advances.
+            let mut kb = Keyboard::new(seed);
+            let mut intent = [false; KEYS];
+            intent[1] = true;
+            intent[5] = true;
+            kb.set_intent(intent);
+            let mut tiny_landed = [false; KEYS];
+            for _ in 0..10_000 {
+                let keys = kb.frame(1e-4, 0.0);
+                for k in [1, 5] {
+                    tiny_landed[k] |= keys[k];
+                }
+            }
+            assert!(
+                tiny_landed[1] && tiny_landed[5],
+                "seed {seed}: tiny dt never landed"
+            );
+
+            // A zero-sized frame schedules latency; the next huge step
+            // swallows it in one go (the first frame only arms pending).
+            let mut kb = Keyboard::new(seed);
+            kb.set_intent(intent);
+            kb.frame(0.0, 0.0);
+            let keys = kb.frame(10.0, 0.0);
+            assert!(keys[1] && keys[5], "seed {seed}: huge dt missed press");
+        }
+    }
+
+    #[test]
+    fn conflicting_rapid_intent_flips_settle_on_final_state() {
+        for seed in 0..50 {
+            let mut kb = Keyboard::new(seed);
+            // Alternate intent every frame for a while, end released.
+            for frame in 0..40 {
+                let mut intent = [false; KEYS];
+                intent[3] = frame % 2 == 0;
+                kb.set_intent(intent);
+                kb.frame(DT, 0.0);
+            }
+            kb.set_intent([false; KEYS]);
+            for _ in 0..120 {
+                kb.frame(DT, 0.0);
+            }
+            assert!(
+                !kb.frame(DT, 0.0)[3],
+                "seed {seed}: settled down after final release"
+            );
+        }
+    }
+
+    #[test]
+    fn all_keys_intent_eventually_matches_actual() {
+        for seed in 0..20 {
+            let mut kb = Keyboard::new(seed);
+            kb.set_intent([true; KEYS]);
+            let mut down = [false; KEYS];
+            for _ in 0..180 {
+                let keys = kb.frame(DT, 1.0);
+                for (d, k) in down.iter_mut().zip(keys) {
+                    *d |= k;
+                }
+            }
+            assert_eq!(down, [true; KEYS], "seed {seed}");
+            kb.set_intent([false; KEYS]);
+            let mut released = false;
+            for _ in 0..240 {
+                if kb.frame(DT, 1.0) == [false; KEYS] {
+                    released = true;
+                    break;
+                }
+            }
+            assert!(released, "seed {seed}: keys never fully released");
+        }
+    }
 }

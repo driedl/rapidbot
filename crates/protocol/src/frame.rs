@@ -315,4 +315,104 @@ mod tests {
         // A single zero packet id is the smallest legal packet.
         assert_eq!(roundtrip(&mut e, &mut d, &[0x00]), [1, 0]);
     }
+
+    #[test]
+    fn truncated_length_prefix_waits() {
+        let mut d = FrameDecoder::default();
+        // A multi-byte VarInt length that has not finished arriving.
+        d.feed(&[0x80]);
+        assert_eq!(d.next_packet().unwrap(), None);
+        d.feed(&[0x01]); // length = 128
+        assert_eq!(d.next_packet().unwrap(), None);
+        d.feed(&[0u8; 128]);
+        assert_eq!(d.next_packet().unwrap().as_deref(), Some(&[0u8; 128][..]));
+    }
+
+    #[test]
+    fn truncated_compressed_payload_waits() {
+        let (mut e, mut d) = (FrameEncoder::default(), FrameDecoder::default());
+        e.set_compression(1);
+        d.set_compression(1);
+        let mut wire = Vec::new();
+        e.encode(&[1, 2, 3, 4, 5], &mut wire).unwrap();
+        // Feed everything but the last byte.
+        d.feed(&wire[..wire.len() - 1]);
+        assert_eq!(d.next_packet().unwrap(), None);
+        d.feed(&wire[wire.len() - 1..]);
+        assert_eq!(
+            d.next_packet().unwrap().as_deref(),
+            Some(&[1, 2, 3, 4, 5][..])
+        );
+    }
+
+    #[test]
+    fn rejects_declared_uncompressed_length_mismatch() {
+        let mut d = FrameDecoder::default();
+        d.set_compression(1);
+        // zlib of "hi" (2 bytes), but declare uncompressed length 5.
+        let zlib = {
+            let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
+            std::io::Write::write_all(&mut z, b"hi").unwrap();
+            z.finish().unwrap()
+        };
+        let mut body = vec![5]; // VarInt declared length
+        body.extend_from_slice(&zlib);
+        let mut wire = Vec::new();
+        rapidbot_buf::Encode::encode(&rapidbot_buf::VarInt(body.len() as i32), &mut wire);
+        wire.extend_from_slice(&body);
+        d.feed(&wire);
+        assert!(matches!(
+            d.next_packet(),
+            Err(FrameError::BadCompression(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_oversized_declared_uncompressed_length() {
+        let mut d = FrameDecoder::default();
+        d.set_compression(1);
+        // data-length = MAX_UNCOMPRESSED_LEN + 1 (VarInt e1 80 80 04).
+        let mut body = vec![0xe1, 0x80, 0x80, 0x04];
+        body.extend_from_slice(&[
+            0x78, 0x9c, 0x01, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01,
+        ]);
+        let mut wire = Vec::new();
+        rapidbot_buf::Encode::encode(&rapidbot_buf::VarInt(body.len() as i32), &mut wire);
+        wire.extend_from_slice(&body);
+        d.feed(&wire);
+        assert!(matches!(d.next_packet(), Err(FrameError::TooLarge(_))));
+    }
+
+    #[test]
+    fn multiple_frames_in_one_feed() {
+        let (mut e, mut d) = (FrameEncoder::default(), FrameDecoder::default());
+        let mut wire = Vec::new();
+        e.encode(&[0x0a], &mut wire).unwrap();
+        e.encode(&[0x0b, 0x0c], &mut wire).unwrap();
+        e.encode(&[0x0d, 0x0e, 0x0f], &mut wire).unwrap();
+        d.feed(&wire);
+        assert_eq!(d.next_packet().unwrap().unwrap(), [0x0a]);
+        assert_eq!(d.next_packet().unwrap().unwrap(), [0x0b, 0x0c]);
+        assert_eq!(d.next_packet().unwrap().unwrap(), [0x0d, 0x0e, 0x0f]);
+        assert_eq!(d.next_packet().unwrap(), None);
+    }
+
+    #[test]
+    fn encryption_rejects_cross_key_ciphertext() {
+        let key_a = *b"0123456789abcdef";
+        let key_b = *b"fedcba9876543210";
+        let mut e = FrameEncoder::default();
+        e.enable_encryption(&key_a);
+        let mut wire = Vec::new();
+        e.encode(&[1, 2, 3], &mut wire).unwrap();
+
+        let mut d = FrameDecoder::default();
+        d.enable_encryption(&key_b);
+        d.feed(&wire);
+        // Wrong key yields garbage framing: typically LengthTooWide or a
+        // nonsensical wait; either way it must not decode the plaintext.
+        if let Ok(Some(packet)) = d.next_packet() {
+            assert_ne!(packet, [1, 2, 3]);
+        }
+    }
 }
