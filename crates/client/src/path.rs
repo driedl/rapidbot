@@ -14,7 +14,7 @@ use std::collections::{BinaryHeap, HashMap};
 use std::sync::OnceLock;
 
 use rapidbot_physics::math::Vec3;
-use rapidbot_world::collision::block_collisions;
+use rapidbot_world::collision::any_block_collision;
 use rapidbot_world::fluid::{self, FluidKind};
 use rapidbot_world::raycast::Direction;
 use rapidbot_world::{Aabb, Axis, Registry, StateId, World};
@@ -988,7 +988,7 @@ pub fn line_walkable(world: &World, from: Vec3, to: Vec3) -> bool {
             s + HEIGHT,
             z + HALF_WIDTH,
         );
-        if !block_collisions(world, registry, &bbox.deflate(1.0e-7, 1.0e-7, 1.0e-7)).is_empty() {
+        if any_block_collision(world, registry, &bbox.deflate(1.0e-7, 1.0e-7, 1.0e-7)) {
             return false;
         }
         // Under each corner: level ground or a wall, not an edge.

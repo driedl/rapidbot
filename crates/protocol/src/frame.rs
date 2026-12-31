@@ -38,6 +38,9 @@ pub enum FrameError {
 pub struct FrameEncoder {
     threshold: Option<usize>,
     cipher: Option<Encryptor>,
+    /// Reused for the compressed body so a steady stream of large packets
+    /// does not allocate a fresh Vec on every encode.
+    compress_scratch: Vec<u8>,
 }
 
 impl FrameEncoder {
@@ -58,23 +61,38 @@ impl FrameEncoder {
         match self.threshold {
             None => write_frame(out, packet)?,
             Some(threshold) if packet.len() < threshold => {
-                // VarInt(0) marks an uncompressed packet.
-                let mut body = Vec::with_capacity(packet.len() + 1);
-                body.push(0);
-                body.extend_from_slice(packet);
-                write_frame(out, &body)?;
+                // VarInt(0) marks an uncompressed packet. Write length +
+                // marker + payload straight into `out` so below-threshold
+                // packets (the common case after SetCompression) allocate
+                // nothing beyond growing `out`.
+                let body_len = packet.len() + 1;
+                if body_len > MAX_FRAME_LEN {
+                    return Err(FrameError::TooLarge(body_len));
+                }
+                out.reserve(var_int_len(body_len as i32) + body_len);
+                rapidbot_buf::Encode::encode(&VarInt(body_len as i32), out);
+                out.push(0);
+                out.extend_from_slice(packet);
             }
             Some(_) => {
                 if packet.len() > MAX_UNCOMPRESSED_LEN {
                     return Err(FrameError::TooLarge(packet.len()));
                 }
-                let mut body = Vec::with_capacity(packet.len() / 2 + 8);
-                rapidbot_buf::Encode::encode(&VarInt(packet.len() as i32), &mut body);
+                self.compress_scratch.clear();
+                self.compress_scratch
+                    .reserve(packet.len() / 2 + 8 + var_int_len(packet.len() as i32));
+                rapidbot_buf::Encode::encode(
+                    &VarInt(packet.len() as i32),
+                    &mut self.compress_scratch,
+                );
                 // java.util.zip.Deflater() defaults: zlib wrapper, level 6.
-                let mut z = ZlibEncoder::new(body, Compression::new(6));
+                // Take the scratch out so ZlibEncoder can own it, then put
+                // the finished buffer back for the next encode.
+                let scratch = std::mem::take(&mut self.compress_scratch);
+                let mut z = ZlibEncoder::new(scratch, Compression::new(6));
                 z.write_all(packet).expect("writing to a Vec cannot fail");
-                let body = z.finish().expect("writing to a Vec cannot fail");
-                write_frame(out, &body)?;
+                self.compress_scratch = z.finish().expect("writing to a Vec cannot fail");
+                write_frame(out, &self.compress_scratch)?;
             }
         }
 

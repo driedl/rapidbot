@@ -4,20 +4,33 @@ rapidbot is a headless Minecraft Java Edition client (26.3, protocol 777)
 split into small crates. The `rapidbot` crate re-exports what users need;
 everything else is an implementation layer.
 
-## Crates
+## Crate map
 
-| Crate | Purpose |
-|---|---|
-| `rapidbot` | Facade: `prelude`, `Bot`, `Controller`. The public API lives here and should stay stable and documented |
-| `rapidbot-client` | Address resolution, login, then the main thread: frame loop, ticks, configuration and play packet handlers |
-| `rapidbot-protocol` | Framing, compression, encryption, generated packet IDs (`ids.rs`), packets per connection state |
-| `rapidbot-buf`, `rapidbot-buf-derive` | Wire types, `Encode`/`Decode`, `#[derive]` (`#[var]` marks VarInt fields) |
-| `rapidbot-nbt` | Network NBT with Java's modified UTF-8 |
-| `rapidbot-world` | Block and item data extracted from the game, chunks and block entity NBT, tags, collision shapes, item stacks and components, block ray cast |
-| `rapidbot-physics` | Player movement ported from vanilla, attributes, `Mth`/`Vec3` |
-| `rapidbot-human` | Input models: mouse strokes, response delays, key timing, typing, fatigue; seeded per account |
-| `rapidbot-auth` | Microsoft device code and silent token renewal → Xbox → XSTS → Minecraft token, encrypted per-alias token cache, chat keys, session join; `refresh_if_needed` for background renewal |
-| `rapidbot-recorder` | Windows raw-input recorder (game keys only, only while Minecraft is focused) and an analyser that fits a mouse profile |
+```text
+rapidbot                 facade: prelude, Bot, Controller
+  └─ rapidbot-client     connect → login → configuration → play loop
+       ├─ rapidbot-protocol   frames, cipher, packet types, generated ids
+       │    ├─ rapidbot-buf (+ buf-derive)   Encode/Decode, VarInt, strings
+       │    └─ rapidbot-nbt                 network NBT / modified UTF-8
+       ├─ rapidbot-physics    LocalPlayer movement, boat, Mth/Vec3
+       │    └─ rapidbot-world blocks, chunks, shapes, collision, items, raycast
+       ├─ rapidbot-human      mouse/keyboard/typing/fatigue models
+       └─ rapidbot-auth       MSA → Xbox → Minecraft session, chat keys
+rapidbot-recorder        Windows raw-input capture + mouse-profile fit
+```
+
+| Crate | Path | Role |
+|---|---|---|
+| `rapidbot` | `crates/rapidbot` | Public facade: re-exports client, auth, human, physics, protocol, world |
+| `rapidbot-client` | `crates/client` | Address resolution, login, main-thread frame/tick loop, handlers, nav/path/combat |
+| `rapidbot-protocol` | `crates/protocol` | Framing, compression, encryption, `ids.rs`, packets per connection state |
+| `rapidbot-buf` / `rapidbot-buf-derive` | `crates/buf`, `crates/buf-derive` | Wire types, `Encode`/`Decode`, `#[var]` VarInt fields |
+| `rapidbot-nbt` | `crates/nbt` | Network NBT with Java's modified UTF-8 |
+| `rapidbot-world` | `crates/world` | Extracted block/item data, chunks, tags, collision shapes, ray cast |
+| `rapidbot-physics` | `crates/physics` | Vanilla player (and boat) movement, attributes, `Mth`/`Vec3` |
+| `rapidbot-human` | `crates/human` | Input models: mouse strokes, delays, key timing, typing, fatigue |
+| `rapidbot-auth` | `crates/auth` | Device-code / silent MSA renewal → Xbox → XSTS → Minecraft; token cache; chat keys |
+| `rapidbot-recorder` | `crates/recorder` | Windows recorder (game keys, Minecraft-focused) and mouse-profile analyser |
 
 ## Two layers
 
@@ -25,16 +38,36 @@ everything else is an implementation layer.
 pinned in tests: packet bytes, tick order, movement maths, dig speed, the
 crosshair ray cast, entity interpolation.
 
-**Input model.** How intent is translated into mouse, keyboard, and click
-events over time, including reaction delays and movement along a route. This
-lives in `crates/human` and in `nav.rs` / `combat.rs` of the client.
+**Input model.** How intent becomes mouse, keyboard, and click events over
+time (reaction delays, route following). Lives in `crates/human` and in
+`nav.rs` / `combat.rs` of the client.
 
 Bot logic never writes rotation or packets directly. It states intent ("look
 there", "hold forward", "click"), the input model turns that into events over
 the following frames, and the vanilla layer turns input into what the server
-sees. `InputMode::Direct` is the explicit test/debug exception: it applies the
-same intent in the current tick without human timing while keeping vanilla
-packet order and gating.
+sees. `InputMode::Direct` is the explicit test/debug exception: same intent in
+the current tick without human timing, while keeping vanilla packet order and
+gating.
+
+## Data flow
+
+```text
+TCP bytes
+  → FrameDecoder (decrypt → length → decompress)
+  → packet body Decode (state + id)
+  → client handlers (configuration / play)
+  → World / LocalPlayer / entities / inventory updates
+
+Controller intent (per tick)
+  → human models (per frame) → held keys / look / clicks
+  → physics Player::tick (50 ms)
+  → serverbound packets Encode
+  → FrameEncoder (compress → length → encrypt)
+  → TCP bytes
+```
+
+Hot paths for local profiling are framing, `Player::tick` (collision), and
+A* in `path` — see [benchmarks.md](benchmarks.md).
 
 ## Threads and timing
 
@@ -112,22 +145,24 @@ from scratch.
 
 ## Inside `rapidbot-client`
 
-| File | Role |
+| Module | Role |
 |---|---|
-| `game/mod.rs` | Frame loop and tick order |
+| `game/mod.rs`, `game/frame.rs` | Frame loop and tick order |
 | `game/configuration.rs`, `game/play.rs` | Packet handlers for the two states |
-| `game/player.rs` | `LocalPlayer`: when and which movement packets are sent, and passenger/vehicle state |
+| `game/player.rs` | `LocalPlayer`: movement packets, passenger/vehicle state |
 | `controller.rs` | `Controller` trait and `TickContext` (aim, keys, clicks, chat) |
 | `mouse.rs` | Vanilla sensitivity maths: mouse counts to rotation |
-| `entities.rs` | Other entities: interpolation, sizes, entity data, tab list |
+| `entities.rs` | Other entities: interpolation, sizes, entity data, tab list; snapshots and distance queries |
 | `inventory.rs` | Inventory and server-opened containers; menu clicks and predictions |
-| `interact.rs` | Crosshair pick, digging, block-change predictions, block placement and entity interaction, attacking |
-| `chat.rs`, `commands.rs` | Chat sending and signing, last-seen tracking, the server's command tree |
-| `packs.rs` | Resource pack prompt, download and status packets; best-effort `pack.mcmeta` validation, selected assets and `en_us` translations |
+| `interact.rs` | Crosshair pick, digging, block-change predictions, placement, attacking |
+| `chat.rs`, `commands.rs` | Chat sending and signing, last-seen tracking, command tree |
+| `packs.rs` | Resource pack prompt, download and status; `pack.mcmeta` check, assets, `en_us` |
 | `status.rs` | Server list ping: raw handshake address, SRV-resolved socket |
 | `path.rs`, `nav.rs` | A* route finding; movement along routes using modeled input |
-| `combat.rs` | Target approach, aiming, strafing/retreating, and attack timing |
-| `entities.rs` | Tracks server-provided entity and player state; exposes snapshots, player-info metadata, and distance queries without interpreting roles |
+| `combat.rs` | Target approach, aiming, strafing/retreating, attack timing |
+| `net.rs`, `login.rs` | Reader/writer tasks; login handshake and encryption setup |
+| `address.rs`, `proxy.rs`, `webshare.rs` | Host resolution and optional proxies |
+| `test_support` (feature) | `ControllerHarness` for controllers outside the live loop |
 
 `inventory.rs` models pickup, quick-move, swap and throw clicks. A
 `HashedStack` prediction is only sent for stacks without a component patch;
@@ -148,18 +183,26 @@ vanilla's real resource reload can still be reported as loaded. Download
 batches are per-pack here; vanilla discards the rest of a download batch when
 one request fails.
 
+## Protocol and physics modules
+
+**`rapidbot-protocol`:** `frame` (Netty-ordered length / zlib / CFB8),
+`cipher`, `connection` (async reader/writer), `packets::{handshake,status,login,configuration,play,common}`, generated `ids`.
+
+**`rapidbot-physics`:** `player` (tick, travel, collide, step-up), `boat`,
+`attributes`, `math` (+ generated `mth_tables`).
+
+**`rapidbot-world`:** `world` / `chunk`, `registry` / `shape` / `collision` /
+`aabb`, `fluid`, `item`, `raycast`, `tags`, `border`.
+
 ## Generated data
 
-Facts about the game are extracted, not typed in:
+Facts about the game are extracted, not typed in (see [data.md](data.md)):
 
-- `tools/gen_packet_ids.py` → `crates/protocol/src/ids.rs` from the vanilla
-  data reports.
-- `tools/extract_blocks.py` → `crates/world/data/blocks.json.gz`: block
-  states, shapes, attributes, entity types, and the `Mth` tables.
-- `tools/extract_items.py` → `crates/world/data/items.json.gz`: item
-  components.
-- `tools/extract_lang.py` → `crates/client/data/en_us.json.gz`: the built-in
-  language strings used for chat, titles and disconnect messages.
+- `tools/gen_packet_ids.py` → `crates/protocol/src/ids.rs`
+- `tools/extract_blocks.py` → `crates/world/data/blocks.json.gz`, physics `mth_tables.rs`
+- `tools/extract_items.py` → `crates/world/data/items.json.gz`
+- `tools/extract_lang.py` → `crates/client/data/en_us.json.gz`
+- `tools/gen_clip_vectors.py` → ray-cast test vectors
 
 The block and item extractors compile small Java programs (`tools/extractor/`)
 against the vanilla server jar and run them, so the data comes from the game's
