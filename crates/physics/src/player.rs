@@ -2565,6 +2565,41 @@ mod tests {
     }
 
     #[test]
+    fn tick_input_cancels_opposing_axes_and_keeps_key_presses() {
+        let mut player = Player::new();
+        player.held_keys = Keys {
+            forward: true,
+            backward: true,
+            left: true,
+            right: true,
+            jump: true,
+            shift: true,
+            sprint: true,
+        };
+        player.tick_input();
+        assert_eq!(player.key_presses, player.held_keys);
+        assert_eq!(player.move_vector, (0.0, 0.0));
+        player.apply_input();
+        assert_eq!(player.xxa, 0.0);
+        assert_eq!(player.zza, 0.0);
+        assert!(player.jumping);
+    }
+
+    #[test]
+    fn tick_input_normalizes_diagonal_impulse() {
+        let mut player = Player::new();
+        player.held_keys = Keys {
+            forward: true,
+            left: true,
+            ..Keys::default()
+        };
+        player.tick_input();
+        let (x, y) = player.move_vector;
+        assert!((x * x + y * y - 1.0).abs() < 1e-6, "len²={}", x * x + y * y);
+        assert!(x > 0.0 && y > 0.0);
+    }
+
+    #[test]
     fn scale_attribute_resizes_the_box_and_eye_height() {
         let mut player = Player::new();
         player.set_pos(Vec3::new(2.0, 70.0, 3.0));

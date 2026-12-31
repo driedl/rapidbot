@@ -1322,6 +1322,7 @@ pub mod serverbound {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Packet;
 
     #[test]
     fn block_entity_data_is_pos_type_then_compound() {
@@ -1577,5 +1578,105 @@ mod tests {
             }
         }
         assert_eq!(rapidbot_buf::to_bytes(&LpVec3::default()), [0]);
+    }
+
+    #[test]
+    fn input_bitflags_roundtrip_every_combination() {
+        for flags in 0u8..=0b0111_1111 {
+            let input = Input {
+                forward: flags & 1 != 0,
+                backward: flags & 2 != 0,
+                left: flags & 4 != 0,
+                right: flags & 8 != 0,
+                jump: flags & 16 != 0,
+                shift: flags & 32 != 0,
+                sprint: flags & 64 != 0,
+            };
+            let bytes = rapidbot_buf::to_bytes(&input);
+            assert_eq!(bytes, [flags]);
+            assert_eq!(Input::decode(&mut bytes.as_slice()), Ok(input));
+        }
+        // The high bit is ignored on decode (vanilla only uses seven flags).
+        assert_eq!(
+            Input::decode(&mut [0x80u8].as_slice()),
+            Ok(Input::default())
+        );
+    }
+
+    #[test]
+    fn player_input_packet_roundtrips_and_rejects_truncation() {
+        let packet = serverbound::PlayerInput {
+            input: Input {
+                forward: true,
+                sprint: true,
+                ..Input::default()
+            },
+        };
+        let frame = packet.to_frame_bytes();
+        let mut body = frame.as_slice();
+        let id = rapidbot_buf::VarInt::decode(&mut body).unwrap().0;
+        assert_eq!(id, serverbound::PlayerInput::ID);
+        assert_eq!(serverbound::PlayerInput::from_body(body), Ok(packet));
+
+        assert!(matches!(
+            Input::decode(&mut [].as_slice()),
+            Err(rapidbot_buf::DecodeError::UnexpectedEof)
+        ));
+        assert!(matches!(
+            serverbound::PlayerInput::from_body(&[]),
+            Err(rapidbot_buf::DecodeError::UnexpectedEof)
+        ));
+        // Trailing bytes after a complete body are rejected.
+        assert!(serverbound::PlayerInput::from_body(&[0x41, 0x00]).is_err());
+    }
+
+    #[test]
+    fn move_player_pos_rot_roundtrips() {
+        let packet = serverbound::MovePlayerPosRot {
+            pos: Vec3 {
+                x: -12.5,
+                y: 64.125,
+                z: 1000.0,
+            },
+            y_rot: 180.0,
+            x_rot: 45.0,
+            flags: 1,
+        };
+        let bytes = rapidbot_buf::to_bytes(&packet);
+        assert_eq!(
+            serverbound::MovePlayerPosRot::decode(&mut bytes.as_slice()),
+            Ok(packet)
+        );
+        // Truncated after the position doubles.
+        assert!(matches!(
+            serverbound::MovePlayerPosRot::decode(&mut bytes[..24].as_ref()),
+            Err(rapidbot_buf::DecodeError::UnexpectedEof)
+        ));
+    }
+
+    #[test]
+    fn use_item_on_rejects_truncated_body() {
+        let packet = serverbound::UseItemOn {
+            hand: 0,
+            pos: 0x0000_0040_0000_0002,
+            direction: 1,
+            cursor_x: 0.0,
+            cursor_y: 0.0,
+            cursor_z: 0.0,
+            inside: false,
+            world_border: false,
+            sequence: 1,
+        };
+        let bytes = rapidbot_buf::to_bytes(&packet);
+        assert_eq!(
+            serverbound::UseItemOn::decode(&mut bytes.as_slice()),
+            Ok(packet)
+        );
+        for n in [0, 1, 8, bytes.len() - 1] {
+            assert!(
+                serverbound::UseItemOn::decode(&mut bytes[..n].as_ref()).is_err(),
+                "expected EOF at {n}"
+            );
+        }
     }
 }

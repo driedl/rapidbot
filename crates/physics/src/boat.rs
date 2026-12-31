@@ -536,6 +536,43 @@ mod tests {
     }
 
     #[test]
+    fn opposing_turn_inputs_cancel_paddle_sides() {
+        let world = pool_world();
+        let registry = Registry::get();
+        let mut boat = Boat::new(Vec3::new(0.5, 63.0, 0.5));
+        boat.input = BoatInput {
+            left: true,
+            right: true,
+            ..BoatInput::default()
+        };
+        let (left, right) = boat.tick(&world, registry, &[]);
+        // Both turn keys cancel the exclusive paddle flags; without up/down
+        // neither paddle rows.
+        assert!(!left && !right);
+        // Left and right both applied, so the net yaw change is zero after
+        // the pair of ±1 delta_rotation updates cancel.
+        assert_eq!(boat.delta_rotation, 0.0);
+        assert_eq!(boat.y_rot, 0.0);
+    }
+
+    #[test]
+    fn forward_and_back_together_still_rows_both_paddles() {
+        let world = pool_world();
+        let registry = Registry::get();
+        let mut boat = Boat::new(Vec3::new(0.5, 63.0, 0.5));
+        boat.input = BoatInput {
+            up: true,
+            down: true,
+            ..BoatInput::default()
+        };
+        let before = boat.delta_movement;
+        let (left, right) = boat.tick(&world, registry, &[]);
+        // `up` still forces both paddles; down only reduces acceleration.
+        assert!(left && right);
+        assert!(boat.delta_movement != before);
+    }
+
+    #[test]
     fn a_boat_on_land_reports_the_land_status_and_slows() {
         let mut world = World::new(DimensionHeight::OVERWORLD);
         world.insert_chunk(0, 0, Chunk::empty(24));
