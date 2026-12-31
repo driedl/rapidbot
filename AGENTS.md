@@ -2,10 +2,12 @@
 
 ## Lean CI
 
-Hosted CI on free-tier runners stays minimal: regenerate game data, then
-`fmt` / `clippy -D warnings` / build / test as already wired in
-`.github/workflows/rust.yml`. Do **not** add extra workflows, matrix jobs, or
-heavy hosted steps.
+Hosted CI on free-tier runners stays a **quick gate** only: regenerate game
+data, then `fmt` / `clippy -D warnings` / build / test in
+`.github/workflows/rust.yml`. It runs on ready (non-draft) PRs and pushes to
+`main`, skips docs-only changes, and cancels superseded runs. Do **not** add
+extra workflows, matrix jobs, preview/test force-runs, or heavy hosted steps
+that burn the monthly allotment.
 
 Before marking a PR ready, run the heavy checks **locally**:
 

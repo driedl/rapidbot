@@ -3,8 +3,27 @@ name: Rust
 on:
   push:
     branches: [ "main" ]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - 'CODE_OF_CONDUCT.md'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/FUNDING.yml'
   pull_request:
     branches: [ "main" ]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - 'CODE_OF_CONDUCT.md'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/FUNDING.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -14,7 +33,8 @@ permissions:
 
 jobs:
   build:
-
+    # Quick gate only on ready (non-draft) PRs and pushes to main.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
 
     steps:
@@ -24,6 +44,18 @@ jobs:
       with:
         distribution: temurin
         java-version: '26'
+    - name: Cache Cargo
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/bin/
+          ~/.cargo/registry/index/
+          ~/.cargo/registry/cache/
+          ~/.cargo/git/db/
+          target/
+        key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-
     # The extractors read the game's own files; their output is not committed
     # (docs/data.md), so every run regenerates it.
     - name: Cache the game files
@@ -47,13 +79,15 @@ jobs:
     - name: Clippy
       run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
     - name: Build
-      run: cargo build --workspace --all-targets --all-features --locked --verbose
+      run: cargo build --workspace --all-targets --all-features --locked
     - name: Run tests
-      run: cargo test --workspace --all-features --locked --verbose
+      run: cargo test --workspace --all-features --locked
 
   windows:
     name: Windows recorder
-
+    # Platform check for Windows-specific code (recorder); main pushes only so
+    # PR minutes stay lean. Shares workflow concurrency and paths-ignore.
+    if: github.event_name == 'push'
     runs-on: windows-latest
 
     steps:
@@ -63,6 +97,18 @@ jobs:
       with:
         distribution: temurin
         java-version: '26'
+    - name: Cache Cargo
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/bin/
+          ~/.cargo/registry/index/
+          ~/.cargo/registry/cache/
+          ~/.cargo/git/db/
+          target/
+        key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-
     # The extractors read the game's own files; their output is not committed
     # (docs/data.md), so every run regenerates it.
     - name: Cache the game files
@@ -82,6 +128,6 @@ jobs:
     - name: Clippy
       run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
     - name: Build
-      run: cargo build --workspace --all-targets --all-features --locked --verbose
+      run: cargo build --workspace --all-targets --all-features --locked
     - name: Run tests
-      run: cargo test --workspace --all-features --locked --verbose
+      run: cargo test --workspace --all-features --locked

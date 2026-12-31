@@ -132,10 +132,12 @@ cargo run -p rapidbot-auth -- status --json                     # cached token s
 cargo run --release -p rapidbot-client --example join -- play.example.net --microsoft main
 ```
 
-### Local checks before a PR (lean CI)
+### Local checks
 
-Hosted CI stays minimal on free-tier runners. Run the heavy checks locally
-before marking a PR ready; do not add extra workflows there:
+Hosted CI is a lean quick gate (ready non-draft PRs and pushes to `main` only;
+docs-only changes are skipped). Run the heavy checks locally before marking a
+PR ready; do not add extra workflows or force test/preview runs on free-tier
+hosts:
 
 ```sh
 cargo fmt --all -- --check
