@@ -154,6 +154,40 @@ pub fn block_collisions_with<'r>(
     bbox: &Aabb,
     context: EntityCollisionContext,
 ) -> Vec<PlacedShape<'r>> {
+    let mut out = Vec::new();
+    visit_block_collisions(world, registry, bbox, context, |placed| {
+        out.push(placed);
+        false
+    });
+    out
+}
+
+/// Whether any block collision shape touches `bbox`. Short-circuits on the
+/// first hit, so callers that only need emptiness avoid allocating the full
+/// [`block_collisions`] list.
+pub fn any_block_collision(world: &World, registry: &Registry, bbox: &Aabb) -> bool {
+    any_block_collision_with(world, registry, bbox, EntityCollisionContext::default())
+}
+
+/// [`any_block_collision`] with an entity collision context.
+pub fn any_block_collision_with(
+    world: &World,
+    registry: &Registry,
+    bbox: &Aabb,
+    context: EntityCollisionContext,
+) -> bool {
+    visit_block_collisions(world, registry, bbox, context, |_| true)
+}
+
+/// Walks block collisions in `BlockCollisions` order. `visit` returning
+/// `true` stops the walk early (and makes this return `true`).
+fn visit_block_collisions<'r>(
+    world: &World,
+    registry: &'r Registry,
+    bbox: &Aabb,
+    context: EntityCollisionContext,
+    mut visit: impl FnMut(PlacedShape<'r>) -> bool,
+) -> bool {
     let x0 = floor(bbox.min_x - 1.0e-7) - 1;
     let x1 = floor(bbox.max_x + 1.0e-7) + 1;
     let y0 = floor(bbox.min_y - 1.0e-7) - 1;
@@ -161,7 +195,6 @@ pub fn block_collisions_with<'r>(
     let z0 = floor(bbox.min_z - 1.0e-7) - 1;
     let z1 = floor(bbox.max_z + 1.0e-7) + 1;
 
-    let mut out = Vec::new();
     // Cursor3D: x fastest, then y, then z.
     for z in z0..=z1 {
         for y in y0..=y1 {
@@ -207,24 +240,25 @@ pub fn block_collisions_with<'r>(
                 };
                 let shift = registry.shape_offset(state, x, y, z);
                 let placed = shape.at_shifted(x, y, z, shift);
-                if shape.is_block && shift == [0.0; 3] {
-                    if bbox.intersects(
+                let hits = if shape.is_block && shift == [0.0; 3] {
+                    bbox.intersects(
                         x as f64,
                         y as f64,
                         z as f64,
                         x as f64 + 1.0,
                         y as f64 + 1.0,
                         z as f64 + 1.0,
-                    ) {
-                        out.push(placed);
-                    }
-                } else if placed.intersects_box(bbox) {
-                    out.push(placed);
+                    )
+                } else {
+                    placed.intersects_box(bbox)
+                };
+                if hits && visit(placed) {
+                    return true;
                 }
             }
         }
     }
-    out
+    false
 }
 
 /// `Shapes.collide`.

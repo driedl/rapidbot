@@ -20,7 +20,8 @@
 //! tracked by the client, which mirrors the vehicle's server position.
 
 use rapidbot_world::collision::{
-    EntityCollisionContext, block_collisions_with, collide as shapes_collide,
+    EntityCollisionContext, any_block_collision_with, block_collisions_with,
+    collide as shapes_collide,
 };
 use rapidbot_world::fluid::{self, FluidKind};
 use rapidbot_world::item::ItemCooldowns;
@@ -1751,8 +1752,14 @@ impl Player {
     /// `CollisionGetter.noCollision(entity, bbox)`: blocks, entities and the
     /// world border, using the entity's state at the time of the query.
     fn no_collision(&self, ctx: &Ctx<'_>, bbox: &Aabb) -> bool {
-        self.colliders(ctx, bbox).is_empty()
-            && !ctx.entity_colliders.iter().any(|b| b.intersects_aabb(bbox))
+        // Short-circuiting collision check: callers only need emptiness, so
+        // avoid allocating the full `block_collisions` Vec on every probe.
+        !any_block_collision_with(
+            ctx.world,
+            ctx.registry,
+            bbox,
+            self.entity_collision_context(),
+        ) && !ctx.entity_colliders.iter().any(|b| b.intersects_aabb(bbox))
             && !(ctx
                 .world_border
                 .is_inside_close_to_border(self.pos.x, self.pos.z, bbox)
